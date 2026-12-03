@@ -44,7 +44,8 @@ final class MoexIssClient
 
     public static function nowUtc(): string
     {
-        return gmdate('Y-m-d H:i:s UTC');
+        // 'U' внутри формата date() — epoch-секунды; поэтому суффикс конкатенируем.
+        return gmdate('Y-m-d H:i:s') . ' UTC';
     }
 
     // ------------------------------------------------------------------

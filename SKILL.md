@@ -4,7 +4,7 @@ description: "MOEX ISS API (iss.moex.com): спецификация инстру
 license: MIT
 version: 0.1.0
 updated: 2026-12-03 18:40 UTC
-hash: 24b50fcf16526496d030f016fdf0135e5f1e2795eef569359d726ee24bfcc4fd
+hash: 352cec0fb72c0baa9e99f5354d4cd523adea754a26c81d158b49b428b6f90efd
 ---
 
 # MOEX ISS Core

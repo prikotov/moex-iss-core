@@ -1,0 +1,8 @@
+[
+{"charsetinfo": {"name": "utf-8"}},
+{
+"securities": [
+{"BOARDID": "TQBR", "SECID": "SBER", "SHORTNAME": "Сбербанк", "PREVPRICE": 283.64, "DECIMALS": 2}],
+"marketdata": [
+{"SECID": "SBER", "BOARDID": "TQBR", "OPEN": 283.75, "LOW": 282.21, "HIGH": 285.07, "LAST": 285.07, "VALTODAY": 3166197875, "VOLTODAY": 11167500, "NUMTRADES": 66583, "TIME": "17:12:24", "SYSTIME": "2026-12-03 17:27:24"}]}
+]

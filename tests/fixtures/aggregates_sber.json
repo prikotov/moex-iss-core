@@ -1,0 +1,11 @@
+[
+{"charsetinfo": {"name": "utf-8"}},
+{
+"aggregates": [
+{"market_name": "shares", "market_title": "Рынок акций", "engine": "stock", "tradedate": "2026-12-03", "secid": "SBER", "value": 3355017290.00, "volume": 11829648, "numtrades": 69606, "updated_at": "2026-12-03 17:27:16"},
+{"market_name": "ndm", "market_title": "Режим переговорных сделок", "engine": "stock", "tradedate": "2026-12-03", "secid": "SBER", "value": 130231127.00, "volume": 460724, "numtrades": 5, "updated_at": "2026-12-03 17:27:16"},
+{"market_name": "repo", "market_title": "Рынок сделок РЕПО", "engine": "stock", "tradedate": "2026-12-03", "secid": "SBER", "value": 51412851767.00, "volume": 202031036, "numtrades": 741, "updated_at": "2026-12-03 17:27:16"},
+{"market_name": "mamc", "market_title": "Мультивалютный рынок смешанных активов", "engine": "stock", "tradedate": "2026-12-03", "secid": "SBER", "value": 0.00, "volume": 0, "numtrades": 0, "updated_at": "2026-12-03 17:27:16"},
+{"market_name": "nonresndm", "market_title": "Режим переговорных сделок (нерезиденты)", "engine": "stock", "tradedate": "2026-12-03", "secid": "SBER", "value": 0.00, "volume": 0, "numtrades": 0, "updated_at": "2026-12-03 17:27:16"},
+{"market_name": "nonresrepo", "market_title": "Рынок РЕПО (нерезиденты)", "engine": "stock", "tradedate": "2026-12-03", "secid": "SBER", "value": 0.00, "volume": 0, "numtrades": 0, "updated_at": "2026-12-03 17:27:16"}]}
+]

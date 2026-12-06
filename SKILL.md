@@ -3,9 +3,9 @@ name: moex-iss-core
 description: "MOEX ISS API (iss.moex.com): спецификация инструмента, свечи OHLCV, рыночные данные, итоги торгов по рынкам, индексы инструмента, поиск и резолв тикера по названию, торговый календарь. Применяй, когда нужны котировки, объёмы, история цен, ISIN или состав индексов бумаги с Московской Биржи; сайт moex.com и новости — moex-site-core, портфель и цены T-Invest — навык брокера."
 package: https://github.com/prikotov/moex-iss-core
 license: MIT
-version: 0.1.0
-updated: 2026-12-03 18:40 UTC
-hash: c4e91f7c4a3f3704772bb12db29186b3ec3898bc63f8a0ca5c0601287a0e521c
+version: 0.1.1
+updated: 2026-12-06 01:25 UTC
+hash: a8d6e522f89fece3ee1f04e76ea2687bcd10ad776b668402de9112e5d58592cd
 ---
 
 # MOEX ISS Core

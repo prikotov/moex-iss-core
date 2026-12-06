@@ -20,7 +20,8 @@
 - `shared/FixtureComponent.php` — реализация `MoexIssComponentInterface` для тестов.
 - `shared/MoexIssClient.php` — CLI-помощники, проверки аргументов, конверт вывода.
 - `composer.json` / `composer.lock` — зависимость `prikotov/moex-core` (ветка `dev-main`,
-  репозиторий без тегов); `vendor/` не коммитится.
+  репозиторий без тегов); `vendor/` не коммитится и в `hash` не входит
+  (skill-creator ≥ 0.1.5: `vendor/`, `node_modules/`, `var/` в корне навыка пропускаются).
 
 ## Архитектура
 

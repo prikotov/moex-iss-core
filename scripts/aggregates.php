@@ -1,17 +1,10 @@
 <?php
 /**
- * moex-iss-core / aggregates — итоги торгов инструмента за одну дату по рынкам
- * (акции, РЕПО и т.д.): оборот в деньгах и штуках, число сделок.
- * Текущий день: параметр date не шлётся — с date=сегодня ISS отдаёт пусто (проверено
- * 2026-12-03). За прошлые дни — только рынки с сделками.
- * Ряд оборота по дням — candles.php (--interval 24, поля value и volume).
- *
- * php scripts/aggregates.php --ticker SBER [--date 2026-12-03]
- * stdout — JSON, ошибки — stderr + JSON, код выхода 0/1.
+ * Итоги торгов инструмента по рынкам: оборот, объём, число сделок. Без --date — текущий день.
  */
 declare(strict_types=1);
 
-require dirname(__DIR__) . '/shared/MoexIssClient.php';
+require dirname(__DIR__) . '/shared/bootstrap.php';
 
 $usage = 'php scripts/aggregates.php --ticker SBER [--date YYYY-MM-DD]';
 [$pos, $opt] = MoexIssClient::argv($argv);
@@ -19,40 +12,37 @@ if ($pos !== []) {
     MoexIssClient::fail('aggregates.php не принимает позиционные аргументы', ['usage' => $usage]);
 }
 $ticker = MoexIssClient::ticker(MoexIssClient::requireOpt($opt, 'ticker', $usage));
-$today = date('Y-m-d');
+$today = Moex\Core\Service\IssDate::today();
 $date = MoexIssClient::optDate($opt, 'date', $today);
 
-$query = ['iss.only' => 'aggregates'];
-if ($date !== $today) {
-    $query['date'] = $date;
+// Дата сегодня и в будущем не отправляется: ISS отвечает пустым блоком.
+$result = moex_services()['security']->getAggregates($ticker, $date >= $today ? null : $date);
+if (!$result->success) {
+    MoexIssClient::failResult($result, 'ISS: итоги торгов не получены', $ticker);
 }
-$url = MoexIssClient::url('/securities/' . $ticker . '/aggregates', $query);
-try {
-    $blocks = MoexIssClient::iss('/securities/' . $ticker . '/aggregates', $query);
-} catch (RuntimeException $e) {
-    MoexIssClient::fail($e->getMessage(), ['url' => $url]);
+$out = array_map(static fn ($a): array => [
+    'market' => $a->marketName,
+    'market_title' => $a->marketTitle,
+    'engine' => $a->engine,
+    'tradedate' => $a->tradeDate !== '' ? $a->tradeDate : $date,
+    'value' => $a->value,
+    'volume' => $a->volume,
+    'numtrades' => $a->numTrades,
+    'updated_at' => $a->updatedAt,
+], $result->aggregates);
+if ($out === []) {
+    MoexIssClient::fail("ISS: блок «aggregates» пуст — инструмент «{$ticker}» не найден или сделок не было", [
+        'ticker' => $ticker,
+        'date' => $date,
+        'url' => MoexIssClient::url($result->request),
+    ]);
 }
-$rows = MoexIssClient::requireBlock($blocks, 'aggregates', $ticker);
+usort($out, static fn (array $a, array $b): int => $b['value'] <=> $a['value']);
+$active = array_values(array_filter($out, static fn (array $r): bool => $r['numtrades'] > 0));
 
-$out = [];
-foreach ($rows as $r) {
-    $out[] = [
-        'market' => $r['market_name'] ?? null,
-        'market_title' => $r['market_title'] ?? null,
-        'engine' => $r['engine'] ?? null,
-        'tradedate' => $r['tradedate'] ?? $date,
-        'value' => MoexIssClient::num($r['value'] ?? null),
-        'volume' => MoexIssClient::num($r['volume'] ?? null),
-        'numtrades' => MoexIssClient::num($r['numtrades'] ?? null),
-        'updated_at' => $r['updated_at'] ?? null,
-    ];
-}
-usort($out, static fn(array $a, array $b): int => ($b['value'] ?? 0) <=> ($a['value'] ?? 0));
-$active = array_values(array_filter($out, static fn(array $r): bool => ($r['numtrades'] ?? 0) > 0));
-
-MoexIssClient::emit(MoexIssClient::envelope($url, 'aggregates') + [
+MoexIssClient::emit(MoexIssClient::envelope($result->request, 'aggregates', [
     'ticker' => $ticker,
     'date' => $date,
     'markets_with_trades' => count($active),
     'aggregates' => $out,
-]);
+]));

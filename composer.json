@@ -1,0 +1,26 @@
+{
+    "name": "prikotov/moex-iss-core",
+    "description": "Навык агента: рыночные данные Московской Биржи (ISS) через библиотеку prikotov/moex-core — JSON с источником и временем выборки",
+    "type": "project",
+    "license": "MIT",
+    "require": {
+        "php": "^8.4",
+        "prikotov/moex-core": "dev-main"
+    },
+    "repositories": [
+        {
+            "type": "vcs",
+            "url": "https://github.com/prikotov/moex-core"
+        }
+    ],
+    "minimum-stability": "dev",
+    "prefer-stable": true,
+    "config": {
+        "allow-plugins": false,
+        "sort-packages": true,
+        "platform-check": true
+    },
+    "scripts": {
+        "test": "php tests/run.php"
+    }
+}

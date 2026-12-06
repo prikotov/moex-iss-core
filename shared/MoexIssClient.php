@@ -1,300 +1,32 @@
 <?php
 /**
- * Общий клиент moex-iss-core: HTTP к ISS, разбор ответов, CLI-помощники.
- * PHP 8.4+, ext-curl. Без composer.
- *
- * ISS отдаёт `[{meta}, {блок: [строки]}]` при iss.json=extended: строки — объекты,
- * а не columns/data.iss() возвращает второй элемент — карту блоков.
+ * CLI-помощники moex-iss-core: разбор аргументов, проверки, конверт вывода.
+ * HTTP и разбор ответов ISS — в библиотеке prikotov/moex-core (shared/bootstrap.php).
+ * PHP 8.4+.
  */
 declare(strict_types=1);
 
+use Moex\Core\Component\Moex\IssUrl;
+
 final class MoexIssClient
 {
-    public const UA = 'Mozilla/5.0 (research; moex-iss-core)';
-    public const HOST = 'https://iss.moex.com';
-    public const BASE_PATH = '/iss';
-    /** Суффикс .json обязателен: без него ISS отдаёт XML. */
-    public const JSON = 'extended';
+    /** Базовый URL ISS; переопределение — только для тестов. */
+    public const HOST = IssUrl::DEFAULT_BASE_URL;
     public const DEFAULT_ENGINE = 'stock';
     public const DEFAULT_MARKET = 'shares';
     public const DEFAULT_BOARD = 'TQBR';
-    /** ISS отдаёт не более 500 свечей за запрос — страница истории. */
-    public const CANDLE_PAGE = 500;
     public const CANDLE_INTERVALS = [1, 10, 60, 24, 7, 31, 4];
-    /** Приоритет типов при ранжировании поиска: акция раньше индекса и облигации. */
-    public const TYPE_PRIORITY = [
-        'common_share' => 0, 'preferred_share' => 1, 'stock_shares' => 1, 'etf' => 2, 'fond' => 2,
-        'exchange_bond' => 3, 'corporate_bond' => 3, 'ofz_bond' => 3, 'bond' => 3,
-        'stock_index_pf' => 4, 'stock_index_if' => 4, 'stock_index' => 4, 'index' => 4,
-        'currency' => 5, 'futures' => 5, 'option' => 5,
-    ];
 
-    /** Базовый URL; переопределение — только для фикстур тестов. */
     public static function baseUrl(): string
     {
         $v = getenv('MOEX_ISS_CORE_BASE_URL');
         return rtrim(is_string($v) && $v !== '' ? $v : self::HOST, '/');
     }
 
-    public static function timeout(): int
-    {
-        $v = getenv('MOEX_ISS_CORE_TIMEOUT');
-        return is_string($v) && preg_match('~^\d+$~', $v) === 1 ? (int)$v : 30;
-    }
-
     public static function nowUtc(): string
     {
         // 'U' внутри формата date() — epoch-секунды; поэтому суффикс конкатенируем.
         return gmdate('Y-m-d H:i:s') . ' UTC';
-    }
-
-    // ------------------------------------------------------------------
-    // HTTP
-    // ------------------------------------------------------------------
-
-    /** URL запроса к ISS: база + /iss + путь + .json + query. */
-    public static function url(string $path, array $query = []): string
-    {
-        $q = $query + ['iss.meta' => 'off', 'iss.json' => self::JSON];
-        return self::baseUrl() . self::BASE_PATH . $path . '.json?' . http_build_query($q);
-    }
-
-    /** GET через curl; gzip распаковывается curl. */
-    public static function http(string $url): array
-    {
-        $ch = curl_init($url);
-        curl_setopt_array($ch, [
-            CURLOPT_RETURNTRANSFER => true,
-            CURLOPT_TIMEOUT => self::timeout(),
-            CURLOPT_FOLLOWLOCATION => true,
-            CURLOPT_ENCODING => '',
-            CURLOPT_USERAGENT => self::UA,
-        ]);
-        $body = curl_exec($ch);
-        $status = (int)curl_getinfo($ch, CURLINFO_RESPONSE_CODE);
-        $err = curl_error($ch);
-        unset($ch);
-        return ['body' => is_string($body) ? $body : $err, 'status' => $status];
-    }
-
-    /**
-     * Тело ответа → карта блоков. Бросает RuntimeException при неверном JSON
-     * или пустом ответе. Чистая функция — тестируется на фикстурах.
-     */
-    public static function decode(string $body): array
-    {
-        $json = json_decode($body, true);
-        if (!is_array($json)) {
-            throw new RuntimeException('ISS: ответ не JSON (возможно, XML без суффикса .json или страница ошибки)');
-        }
-        $blocks = $json[1] ?? null;
-        if (!is_array($blocks)) {
-            throw new RuntimeException('ISS: в ответе нет блока данных');
-        }
-        return $blocks;
-    }
-
-    /** Запрос к ISS: путь без /iss и .json, query — параметры. Возвращает блоки. */
-    public static function iss(string $path, array $query = []): array
-    {
-        $url = self::url($path, $query);
-        $r = self::http($url);
-        if ($r['status'] !== 200) {
-            throw new RuntimeException("ISS: HTTP {$r['status']} — {$url}");
-        }
-        try {
-            return self::decode($r['body']);
-        } catch (RuntimeException $e) {
-            throw new RuntimeException($e->getMessage() . " — {$url}");
-        }
-    }
-
-    /** Путь режима торгов: engines/{engine}/markets/{market}/boards/{board}/securities/{sec}. */
-    public static function marketPath(string $sec, string $engine, string $market, string $board): string
-    {
-        return '/engines/' . rawurlencode($engine) . '/markets/' . rawurlencode($market)
-            . '/boards/' . rawurlencode($board) . '/securities/' . rawurlencode($sec);
-    }
-
-    // ------------------------------------------------------------------
-    // Разбор блоков (чистые функции)
-    // ------------------------------------------------------------------
-
-    /** Блок description: [{name, value}] → карта name → value. */
-    public static function descriptionMap(array $rows): array
-    {
-        $map = [];
-        foreach ($rows as $row) {
-            $k = (string)($row['name'] ?? '');
-            if ($k !== '') {
-                $map[$k] = $row['value'] ?? null;
-            }
-        }
-        return $map;
-    }
-
-    /** Блок boards → список площадок с полями в нижнем регистре; торгуемые первыми. */
-    public static function boards(array $rows): array
-    {
-        $out = [];
-        foreach ($rows as $row) {
-            $out[] = [
-                'boardid' => $row['boardid'] ?? null,
-                'title' => $row['title'] ?? null,
-                'engine' => $row['engine'] ?? null,
-                'market' => $row['market'] ?? null,
-                'is_traded' => (int)($row['is_traded'] ?? 0),
-                'is_primary' => (int)($row['is_primary'] ?? 0),
-                'currencyid' => $row['currencyid'] ?? null,
-                'listed_from' => $row['listed_from'] ?? null,
-                'listed_till' => $row['listed_till'] ?? null,
-                'history_from' => $row['history_from'] ?? null,
-                'history_till' => $row['history_till'] ?? null,
-            ];
-        }
-        usort($out, static fn(array $a, array $b): int => [$b['is_primary'], $b['is_traded']] <=> [$a['is_primary'], $a['is_traded']]);
-        return $out;
-    }
-
-    /** Основная площадка: is_primary=1, иначе первая торгуемая, иначе первая. */
-    public static function primaryBoard(array $boards): ?array
-    {
-        foreach ($boards as $b) {
-            if ($b['is_primary'] === 1) {
-                return $b;
-            }
-        }
-        foreach ($boards as $b) {
-            if ($b['is_traded'] === 1) {
-                return $b;
-            }
-        }
-        return $boards[0] ?? null;
-    }
-
-    /**
-     * Ранжирование поиска. ISS ищет подстроку по secid, имени, ISIN и отдаёт до 100
-     * строк без сортировки по релевантности (q=GAZP: FIXGAZP, GPBRA, GAZP).
-     * Ранг: 1 — точное совпадение secid, 2 — префикс secid, 3 — вхождение в имя.
-     * Внутри ранга: торгующиеся, приоритет типа, короткое имя. null — мимо.
-     */
-    public static function rankSearch(array $rows, string $query): array
-    {
-        $q = mb_strtolower(trim($query), 'UTF-8');
-        $out = [];
-        foreach ($rows as $row) {
-            $secid = mb_strtolower((string)($row['secid'] ?? ''), 'UTF-8');
-            $name = mb_strtolower((string)($row['name'] ?? ''), 'UTF-8');
-            $short = mb_strtolower((string)($row['shortname'] ?? ''), 'UTF-8');
-            if ($secid === $q) {
-                $rank = 1;
-                $match = 'secid';
-            } elseif ($secid !== '' && str_starts_with($secid, $q)) {
-                $rank = 2;
-                $match = 'secid-prefix';
-            } elseif (str_contains($name, $q) || str_contains($short, $q)) {
-                $rank = 3;
-                $match = 'name';
-            } else {
-                continue;
-            }
-            $type = (string)($row['type'] ?? '');
-            $out[] = [
-                'rank' => $rank,
-                'match' => $match,
-                'secid' => $row['secid'] ?? null,
-                'name' => $row['name'] ?? null,
-                'shortname' => $row['shortname'] ?? null,
-                'isin' => $row['isin'] ?? null,
-                'type' => $type,
-                'group' => $row['group'] ?? null,
-                'is_traded' => (int)($row['is_traded'] ?? 0),
-                'primary_boardid' => $row['primary_boardid'] ?? null,
-                'emitent_title' => $row['emitent_title'] ?? null,
-                '_prio' => self::TYPE_PRIORITY[$type] ?? 9,
-                '_len' => mb_strlen((string)($row['name'] ?? ''), 'UTF-8'),
-            ];
-        }
-        usort($out, static fn(array $a, array $b): int =>
-            [$a['rank'], -$a['is_traded'], $a['_prio'], $a['_len']] <=> [$b['rank'], -$b['is_traded'], $b['_prio'], $b['_len']]);
-        foreach ($out as &$r) {
-            unset($r['_prio'], $r['_len']);
-        }
-        unset($r);
-        return $out;
-    }
-
-    /**
-     * Индексы инструмента. Активное участие: TILL равен самой поздней дате в ответе
-     * (последний день perl-расчёта индекса — обычно вчера), и эта дата не старше 10 дней.
-     * Исключённый индекс: TILL в прошлом (LSRG: IMOEX till 2021-12-16).
-     */
-    public static function markActiveIndices(array $rows, string $today): array
-    {
-        $max = '';
-        foreach ($rows as $row) {
-            $till = (string)($row['TILL'] ?? '');
-            if ($till > $max) {
-                $max = $till;
-            }
-        }
-        $asOf = $max !== '' ? $max : null;
-        $fresh = $asOf !== null && $asOf >= date('Y-m-d', strtotime($today . ' -10 days'));
-        $out = [];
-        foreach ($rows as $row) {
-            $till = (string)($row['TILL'] ?? '');
-            $out[] = [
-                'secid' => $row['SECID'] ?? null,
-                'shortname' => $row['SHORTNAME'] ?? null,
-                'from' => $row['FROM'] ?? null,
-                'till' => $till !== '' ? $till : null,
-                'currentvalue' => isset($row['CURRENTVALUE']) ? (float)$row['CURRENTVALUE'] : null,
-                'lastchange' => isset($row['LASTCHANGE']) ? (float)$row['LASTCHANGE'] : null,
-                'lastchangeprc' => isset($row['LASTCHANGEPRC']) ? (float)$row['LASTCHANGEPRC'] : null,
-                'active' => $fresh && $till === $asOf,
-            ];
-        }
-        usort($out, static fn(array $a, array $b): int => [$b['active'], $a['secid']] <=> [$a['active'], $b['secid']]);
-        return ['as_of' => $asOf, 'indices' => $out];
-    }
-
-    /**
-     * Торговый календарь на диапазон дат. Правило: дата в dailytable (исключения:
-     * праздники и особые дни) берётся оттуда; иначе — по week_day из timetable.
-     */
-    public static function resolveSchedule(array $daily, array $timetable, string $from, string $till): array
-    {
-        $byDate = [];
-        foreach ($daily as $row) {
-            $byDate[(string)($row['date'] ?? '')] = $row;
-        }
-        $byWeekDay = [];
-        foreach ($timetable as $row) {
-            $byWeekDay[(int)($row['week_day'] ?? 0)] = $row;
-        }
-        $out = [];
-        $ts = strtotime($from);
-        $end = strtotime($till);
-        while ($ts !== false && $end !== false && $ts <= $end) {
-            $date = date('Y-m-d', $ts);
-            $weekday = (int)date('N', $ts);
-            $row = $byDate[$date] ?? $byWeekDay[$weekday] ?? null;
-            $out[] = [
-                'date' => $date,
-                'is_work_day' => (int)($row['is_work_day'] ?? 0),
-                'start_time' => $row['start_time'] ?? null,
-                'stop_time' => $row['stop_time'] ?? null,
-                'source' => isset($byDate[$date]) ? 'dailytable' : (isset($byWeekDay[$weekday]) ? 'timetable' : null),
-            ];
-            $ts = strtotime($date . ' +1 day');
-        }
-        return $out;
-    }
-
-    /** Строка marketdata/securities → числа; пустые значения ISS отдаёт null. */
-    public static function num(mixed $v): ?float
-    {
-        return is_numeric($v) ? (float)$v : null;
     }
 
     // ------------------------------------------------------------------
@@ -400,6 +132,10 @@ final class MoexIssClient
         return $v;
     }
 
+    // ------------------------------------------------------------------
+    // Вывод
+    // ------------------------------------------------------------------
+
     /** Печать результата: JSON в stdout, код выхода 0/1. */
     public static function emit(array $json, int $exit = 0): never
     {
@@ -414,25 +150,51 @@ final class MoexIssClient
         self::emit(['ok' => false, 'error' => $error] + $extra, $exit);
     }
 
-    /** Конверт успешного ответа: источник, URL запроса, время выборки. */
-    public static function envelope(string $url, string $operation): array
+    /**
+     * Конверт успешного ответа: источник, URL запроса, время выборки.
+     * $request — поле request результата библиотеки (путь и параметры).
+     */
+    public static function envelope(?array $request, string $operation, array $extra = []): array
     {
         return [
             'ok' => true,
             'source' => 'moex-iss',
             'operation' => $operation,
-            'url' => $url,
+            'url' => self::url($request),
             'fetched_at' => self::nowUtc(),
-        ];
+        ] + $extra;
     }
 
-    /** Пустой главный блок → отказ: ISS на неизвестный SECID отвечает 200 и пустоту. */
-    public static function requireBlock(array $blocks, string $name, string $ticker): array
+    /** URL запроса к ISS из поля request результата (путь уже с подставленным тикером). */
+    public static function url(?array $request): ?string
     {
-        $rows = $blocks[$name] ?? [];
-        if (!is_array($rows) || $rows === []) {
-            self::fail("ISS: блок «{$name}» пуст — инструмент «{$ticker}» не найден или не торгуется на этой площадке", ['ticker' => $ticker, 'hint' => 'резолв тикера: php <skill-dir>/scripts/search.php --query …']);
+        if ($request === null) {
+            return null;
         }
-        return $rows;
+
+        return IssUrl::build(self::baseUrl(), (string)($request['path'] ?? ''), [], (array)($request['query'] ?? []));
+    }
+
+    /** Ссылки на все страницы истории. @param array<int, array{path: string, query: array<string, scalar|null>}> $requests */
+    public static function urls(array $requests): array
+    {
+        return array_values(array_filter(array_map([self::class, 'url'], $requests)));
+    }
+
+    /** Отказ по результату библиотеки: ошибка сети или пустой ответ ISS. */
+    public static function failResult(object $result, string $fallback, string $ticker): never
+    {
+        $error = $result->error !== null && $result->error !== '' ? $result->error : $fallback;
+        $extra = ['ticker' => $ticker, 'hint' => 'резолв тикера: php <skill-dir>/scripts/search.php --query …'];
+        if ($result->request !== null) {
+            $extra['url'] = self::url((array)$result->request);
+        }
+        self::fail($error, $extra);
+    }
+
+    /** Строка marketdata → число; пустые значения ISS отдаёт null. */
+    public static function num(mixed $v): ?float
+    {
+        return is_numeric($v) ? (float)$v : null;
     }
 }

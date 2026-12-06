@@ -5,7 +5,7 @@ package: https://github.com/prikotov/moex-iss-core
 license: MIT
 version: 0.2.1
 updated: 2026-12-06 08:30 UTC
-hash: c06d70f7e4c8b3821744f9e25db8fd3b883e034ba2e829b0d0fd4ec9f17f707a
+hash: 79c3fc02245e48957d61f0d923f0704eae9540bb580d84bef4b939a425262306
 ---
 
 # MOEX ISS Core

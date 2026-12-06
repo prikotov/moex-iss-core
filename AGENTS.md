@@ -4,7 +4,8 @@
 
 **moex-iss-core** — навык для ИИ-агентов: чтение рыночных данных Московской
 Биржи через ISS API (спецификации, свечи, котировки, индексы, календарь, итоги,
-поиск инструментов).
+поиск инструментов). Клиент ISS один — библиотека [`prikotov/moex-core`](https://github.com/prikotov/moex-core);
+навык — тонкая обёртка: аргументы, вызов сервисов, JSON-конверт.
 
 Назначение файлов:
 
@@ -14,50 +15,56 @@
 - `CHANGELOG.md` — история улучшений: проблема → решение → PR.
 - `references/iss.md` — карта эндпоинтов ISS, лимиты и ловушки; обновляй при
   каждом новом наблюдении о поведении ISS, с датой проверки.
-- `shared/MoexIssClient.php` — HTTP, разбор блоков, чистые парсеры, CLI-помощники.
-
-Навык локальный: репозиторий не публикуется на GitHub, поля `package` в
-SKILL.md нет. Устанавливается симлинком в `.agents/skills/` проекта-потребителя.
+- `shared/bootstrap.php` — автозагрузка `vendor/` и сервисы библиотеки поверх
+  одного компонента; `MOEX_ISS_CORE_FIXTURES` подставляет фикстуры вместо сети.
+- `shared/FixtureComponent.php` — реализация `MoexIssComponentInterface` для тестов.
+- `shared/MoexIssClient.php` — CLI-помощники, проверки аргументов, конверт вывода.
+- `composer.json` / `composer.lock` — зависимость `prikotov/moex-core` (ветка `dev-main`,
+  репозиторий без тегов); `vendor/` не коммитится.
 
 ## Архитектура
 
 ```
 scripts/                 — search, specification, trade-data, candles, indices, schedule, aggregates
-shared/                  — MoexIssClient.php: HTTP (curl), decode, ранжирование, календарь, CLI
+shared/                  — bootstrap.php (сервисы библиотеки), FixtureComponent.php, MoexIssClient.php (CLI)
 references/iss.md        — эндпоинты и ловушки ISS
 tests/                   — тесты зеркально исходникам: scripts/, shared/, docs/; run.php — раннер
-tests/fixtures/          — сырые ответы ISS ([{charsetinfo}, {блоки}]) для парсеров
-tests/fixtures.php      — helper fixture(): чтение и decode фикстуры
-.github/workflows/ci.yml — CI: `php -l` + `php tests/run.php` на каждый push/PR
+tests/fixtures/          — сырые ответы ISS ([{charsetinfo}, {блоки}]) — вход подстановки
+.github/workflows/ci.yml — CI: composer install + `php -l` + `php tests/run.php` на каждый push/PR
 ```
 
 Контракт вывода скриптов: результат — JSON в stdout (`ok: true`, `source`,
 `operation`, `url`, `fetched_at`); ошибки — в stderr и в JSON (`ok: false`,
-`error`, `usage`/`hint`); код выхода 0/1.
+`error`, `usage`/`hint`); код выхода 0/1. Поля результата менять нельзя без
+записи в CHANGELOG: на них опираются агент и заметки проекта-потребителя.
 
-Контракт парсеров: на вход — массив строк блока ISS, на выход — массив полей.
-Парсеры не делают сетевых запросов — это позволяет тестировать их на фикстурах.
+Контракт запросов: путь, параметры и разбор ответов — в библиотеке; скрипт
+передаёт аргументы в сервис и берёт из результата `request` (путь и параметры)
+для `url`. Проверка аргументов (тикер, engine/market/board, даты) — до вызова
+сервиса, отказом с кодом 1.
 
-Контракт запросов: путь без `/iss` и без `.json` — их добавляет `url()`;
-параметры `iss.meta=off`, `iss.json=extended` добавляются всегда. Проверка
-аргументов (тикер, engine/market/board, даты) — до сетевого запроса, отказом
-с кодом 1.
+Разделение ответственности: новая работа с ISS (эндпоинт, страница, фильтр,
+разбор) — сначала в библиотеку `prikotov/moex-core` с её тестами, затем здесь
+только вызов и конверт. Дублировать HTTP или разбор в навыке нельзя: клиент
+к ISS должен быть один на агента и приложения (решение Дмитрия 06.12.2026).
 
 ## Правила разработки
 
 - Новое наблюдение о поведении ISS (кап, игнорируемый параметр, пустой ответ
   вместо 404, порядок строк) — сначала проверь живьём, затем зафиксируй в
-  `references/iss.md` с датой и закрой кодом или тестом.
+  `references/iss.md` с датой; чинится в библиотеке, здесь — тест на фикстуре.
 - Фикстуры — сырые ответы ISS, а не выдуманные массивы: `curl` в
-  `tests/fixtures/<операция>_<тикер>.json`. Тесты не ходят в сеть.
+  `tests/fixtures/<операция>_<тикер>.json`; имя подбирает `FixtureComponent::name()`.
+  Тесты не ходят в сеть.
 - Не добавляй торговые команды (заявки, перевод): навык read-only по уставу
   проекта-потребителя.
-- PHP 8.4+; composer — только когда без него не решить.
+- PHP 8.4+; зависимости — только через composer; после смены зависимостей
+  коммить `composer.lock`.
 - Для каждого скрипта — тест зеркально пути: `scripts/x.php` → `tests/scripts/x.php`;
-  зарегистрируй его в `tests/run.php`: fixture-вход → ожидаемые поля и код выхода,
-  CLI-отказы без сети.
+  зарегистрируй его в `tests/run.php`: запуск на фикстуре (`runScript`) →
+  ожидаемые поля и код выхода, CLI-отказы без сети (`runScriptDry`).
 - Приёмы тестов — в AGENTS.md skill-creator.
-- Офлайн-тесты (`php tests/run.php`) и `php -l` должны проходить до коммита;
-  CI запускает их на каждый push/PR.
+- Офлайн-тесты (`composer test` = `php tests/run.php`) и `php -l` должны проходить
+  до коммита; CI запускает их на каждый push/PR.
 - После правки SKILL.md пересчитай `hash` (`php <skill-dir>/scripts/hash.php --write`
   в skill-creator) и обнови `version`, `updated` и верхнюю запись CHANGELOG.

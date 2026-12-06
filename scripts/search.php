@@ -1,13 +1,11 @@
 <?php
 /**
- * moex-iss-core / search — поиск инструментов и резолв тикера по названию.
- *
- * php scripts/search.php --query "Сбербанк" [--type common_share] [--traded-only] [--limit 20]
- * stdout — JSON, ошибки — stderr + JSON, код выхода 0/1.
+ * Поиск инструментов ISS по подстроке: SECID, название, ISIN. Результат ранжирован
+ * (точный SECID → префикс SECID → вхождение в имя), фильтры по типу и торгуемости.
  */
 declare(strict_types=1);
 
-require dirname(__DIR__) . '/shared/MoexIssClient.php';
+require dirname(__DIR__) . '/shared/bootstrap.php';
 
 $usage = 'php scripts/search.php --query "Сбербанк" [--type common_share] [--traded-only] [--limit 20]';
 [$pos, $opt] = MoexIssClient::argv($argv, ['traded-only']);
@@ -22,30 +20,30 @@ $type = MoexIssClient::optString($opt, 'type');
 $tradedOnly = MoexIssClient::optFlag($opt, 'traded-only');
 $limit = MoexIssClient::optInt($opt, 'limit', 1, 20, 100);
 
-$url = MoexIssClient::url('/securities', ['q' => $query, 'iss.only' => 'securities']);
-try {
-    $blocks = MoexIssClient::iss('/securities', ['q' => $query, 'iss.only' => 'securities']);
-} catch (RuntimeException $e) {
-    MoexIssClient::fail($e->getMessage(), ['url' => $url]);
+$result = moex_services()['security']->searchRanked($query, $type, $tradedOnly);
+if (!$result->success) {
+    MoexIssClient::failResult($result, 'ISS: поиск не выполнен', $query);
 }
-$rows = $blocks['securities'] ?? [];
-$ranked = MoexIssClient::rankSearch(is_array($rows) ? $rows : [], $query);
-$total = count($ranked);
+$rows = array_map(static fn ($s): array => [
+    'rank' => $s->rank,
+    'match' => $s->match,
+    'secid' => $s->secid,
+    'name' => $s->name,
+    'shortname' => $s->shortName,
+    'isin' => $s->isin,
+    'type' => $s->typeName,
+    'group' => $s->group,
+    'is_traded' => $s->isTraded,
+    'primary_boardid' => $s->primaryBoardId,
+    'emitent_title' => $s->emitentTitle,
+], $result->securities);
 
-if ($type !== null) {
-    $ranked = array_values(array_filter($ranked, static fn(array $r): bool => $r['type'] === $type));
-}
-if ($tradedOnly) {
-    $ranked = array_values(array_filter($ranked, static fn(array $r): bool => $r['is_traded'] === 1));
-}
-$filtered = count($ranked);
-
-MoexIssClient::emit(MoexIssClient::envelope($url, 'search') + [
+MoexIssClient::emit(MoexIssClient::envelope($result->request, 'search', [
     'query' => $query,
     'filters' => ['type' => $type, 'traded_only' => $tradedOnly],
-    'fetched' => is_array($rows) ? count($rows) : 0,
-    'matched' => $total,
-    'filtered' => $filtered,
-    'best' => $ranked[0] ?? null,
-    'results' => array_slice($ranked, 0, $limit),
-]);
+    'fetched' => $result->fetched,
+    'matched' => $result->matched,
+    'filtered' => count($rows),
+    'best' => $rows[0] ?? null,
+    'results' => array_slice($rows, 0, $limit),
+]));

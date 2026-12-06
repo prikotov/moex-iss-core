@@ -1,49 +1,45 @@
 <?php
 /**
- * Офлайн-тесты moex-iss-core: scripts/schedule.php — резолв календаря и CLI-контракт.
+ * Офлайн-тесты moex-iss-core: scripts/schedule.php — контракт вывода и CLI-отказы.
  * Сеть не трогают. Запуск: php tests/scripts/schedule.php. Код выхода 0/1.
  */
 declare(strict_types=1);
 
 require_once __DIR__ . '/../lib.php';
 require_once __DIR__ . '/../fixtures.php';
-require dirname(__DIR__, 2) . '/shared/MoexIssClient.php';
 
-$skill = dirname(__DIR__, 2);
-$blocks = fixture('schedule_stock');
-$daily = $blocks['dailytable'];
-$timetable = $blocks['timetable'];
-check(count($timetable) === 7, 'schedule: timetable — 7 дней недели');
-check(count($daily) > 50, 'schedule: dailytable — dozens of exceptions');
-foreach ($timetable as $t) {
-    check(in_array((int)$t['week_day'], [1, 2, 3, 4, 5, 6, 7], true), 'schedule: week_day 1…7');
-    check(in_array((int)$t['is_work_day'], [0, 1], true), 'schedule: is_work_day 0/1');
-}
+$fx = fixture('schedule_stock');
+check(count($fx['timetable'] ?? []) === 7 && count($fx['dailytable'] ?? []) > 50, 'schedule: фикстура — timetable 7 строк, dailytable — десятки исключений');
 
-// Исключение из dailytable (2026-11-28 — суббота без сессии) побеждает timetable
-$days = MoexIssClient::resolveSchedule($daily, $timetable, '2026-11-27', '2026-11-30');
-check(count($days) === 4, 'schedule: 4 дня в диапазоне');
-check(($days[1]['date'] ?? '') === '2026-11-28' && $days[1]['is_work_day'] === 0 && $days[1]['source'] === 'dailytable', 'schedule: 2026-11-28 — выходной из dailytable');
-check(($days[2]['date'] ?? '') === '2026-11-29' && $days[2]['is_work_day'] === 0, 'schedule: 2026-11-29 — выходной из dailytable');
-check(($days[0]['source'] ?? '') === 'timetable' && $days[0]['is_work_day'] === 1, 'schedule: 2026-11-27 — рабочий по timetable');
+// 27–30 ноября 2026: выходные 28 и 29 — в dailytable как нерабочие
+$r = runScript('schedule.php', '--from 2026-11-27 --till 2026-11-30');
+$j = $r['json'] ?? [];
+check($r['rc'] === 0 && ($j['ok'] ?? false) === true, 'schedule.php: ok на фикстуре');
+check(str_contains((string)($j['url'] ?? ''), '/iss/engines/stock.json?iss.only=dailytable%2Ctimetable'), 'schedule.php: URL режима');
+$days = $j['days'] ?? [];
+check(count($days) === 4 && ($days[0]['date'] ?? '') === '2026-11-27' && ($days[3]['date'] ?? '') === '2026-11-30', 'schedule.php: 4 дня в диапазоне');
+check(($days[1]['date'] ?? '') === '2026-11-28' && ($days[1]['is_work_day'] ?? 1) === 0 && ($days[1]['source'] ?? '') === 'dailytable', 'schedule.php: 2026-11-28 — выходной из dailytable');
+check(($days[2]['is_work_day'] ?? 1) === 0, 'schedule.php: 2026-11-29 — выходной из dailytable');
+check(($days[0]['source'] ?? '') === 'timetable' && ($days[0]['is_work_day'] ?? 0) === 1 && ($days[0]['start_time'] ?? '') === '06:20:00', 'schedule.php: 2026-11-27 — рабочий по timetable');
+check(($j['work_days'] ?? 0) === 2 && ($j['engine'] ?? '') === 'stock', 'schedule.php: 2 рабочих дня, режим stock');
+check(count($j['timetable'] ?? []) === 7 && ($j['timetable'][0]['week_day'] ?? 0) === 1, 'schedule.php: timetable — 7 дней недели');
+check(($j['next_work_day'] ?? null) === null, 'schedule.php: диапазон в прошлом — next_work_day пуст');
 
-// Обычный диапазон без исключений — всё из timetable
-$d2 = MoexIssClient::resolveSchedule($daily, $timetable, '2026-12-01', '2026-12-07');
-check(count($d2) === 7 && count(array_filter($d2, static fn(array $d): bool => $d['source'] === 'timetable')) === 7, 'schedule: декабрьская неделя — timetable');
-check($d2[0]['date'] === '2026-12-01' && $d2[6]['date'] === '2026-12-07', 'schedule: границы диапазона');
+// Декабрьская неделя без исключений — все дни по timetable; выходные помечены рабочими (доп. сессия)
+$w = runScript('schedule.php', '--from 2026-12-01 --till 2026-12-07')['json'] ?? [];
+check(count($w['days'] ?? []) === 7 && array_filter($w['days'] ?? [], static fn (array $x): bool => $x['source'] !== 'timetable') === [], 'schedule.php: неделя — timetable');
+check(($w['days'][0]['date'] ?? '') === '2026-12-01' && ($w['days'][6]['date'] ?? '') === '2026-12-07', 'schedule.php: границы диапазона');
+check(($w['days'][5]['date'] ?? '') === '2026-12-06' && ($w['days'][5]['is_work_day'] ?? 0) === 1, 'schedule.php: суббота — is_work_day=1 (вечерняя сессия), не основная');
+check(str_contains((string)($w['hint'] ?? ''), 'дополнительная'), 'schedule.php: подсказка про выходные');
 
-// CLI-контракт: отказы без сети
-$script = $skill . '/scripts/schedule.php';
-exec('php ' . escapeshellarg($script) . ' --from 2026-12-10 --till 2026-12-01 2>/dev/null', $o, $rc);
-check($rc === 1, 'schedule.php from > till: код выхода 1');
+// --date — один день
+$one = runScript('schedule.php', '--date 2026-01-01')['json'] ?? [];
+check(($one['from'] ?? '') === '2026-01-01' && ($one['till'] ?? '') === '2026-01-01' && count($one['days'] ?? []) === 1 && ($one['days'][0]['is_work_day'] ?? 1) === 0, 'schedule.php: --date 2026-01-01 — праздник из dailytable');
 
-exec('php ' . escapeshellarg($script) . ' --from 2024-01-01 --till 2026-12-01 2>/dev/null', $o, $rc);
-check($rc === 1, 'schedule.php диапазон > года: код выхода 1');
-
-exec('php ' . escapeshellarg($script) . ' --date 2026-12 2>/dev/null', $o, $rc);
-check($rc === 1, 'schedule.php --date не датой: код выхода 1');
-
-exec('php ' . escapeshellarg($script) . ' --engine "../x" 2>/dev/null', $o, $rc);
-check($rc === 1, 'schedule.php с плохим --engine: код выхода 1');
+// CLI-контракт: отказы без сети и на фикстуре
+check(runScript('schedule.php', '--from 2026-12-10 --till 2026-12-01')['rc'] === 1, 'schedule.php from > till: код выхода 1');
+check(runScript('schedule.php', '--from 2024-01-01 --till 2026-12-01')['rc'] === 1, 'schedule.php диапазон > года: код выхода 1');
+check(runScriptDry('schedule.php', '--date 2026-12')['rc'] === 1, 'schedule.php --date не датой: код выхода 1');
+check(runScriptDry('schedule.php', '--engine "../x"')['rc'] === 1, 'schedule.php с плохим --engine: код выхода 1');
 
 testFinish('scripts/schedule');
